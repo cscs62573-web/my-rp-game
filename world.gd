@@ -34,12 +34,15 @@ func _ready() -> void:
 	# Отключаем маркер работы при старте
 	job_marker.visible = false
 	job_marker.monitoring = false
+	chat_input.visible = false
+	chat_history.visible = false
 	
 	# Подключаем сетевые события
 	multiplayer.peer_connected.connect(_add_player)
 	multiplayer.peer_disconnected.connect(_remove_player)
 	tube_client.session_created.connect(_on_session_created)
 	tube_client.session_joined.connect(_on_session_joined)
+	tube_client.error_raised.connect(_on_tube_error)
 	
 	# Подключаем UI и сигналы
 	first_name_input.text_changed.connect(_on_first_name_changed)
@@ -94,6 +97,10 @@ func _on_host_button_pressed() -> void:
 	tube_client.create_session()
 
 func _on_join_button_pressed() -> void:
+	var code := code_input.text.strip_edges()
+	if code.is_empty():
+		status_label.text = "Введите код комнаты!"
+		return
 	host_button.disabled = true
 	join_button.disabled = true
 	status_label.text = "Подключение к серверу..."
@@ -101,13 +108,19 @@ func _on_join_button_pressed() -> void:
 
 func _on_session_created() -> void:
 	login_panel.visible = false
+	chat_input.visible = true
+	chat_history.visible = true
 	_add_player(1)
 	register_player_name.rpc(get_my_rp_name())
 	sync_saved_progress.rpc_id(1, my_saved_money)
 	chat_history.append_text("[color=green]Сервер запущен! Введите /help или /ahelp для команд.[/color]\n")
+	chat_history.append_text("[color=yellow]Код комнаты: " + str(tube_client.session_id) + "[/color]\n")
+	DisplayServer.clipboard_set(str(tube_client.session_id))
 
 func _on_session_joined() -> void:
 	login_panel.visible = false
+	chat_input.visible = true
+	chat_history.visible = true
 	register_player_name.rpc(get_my_rp_name())
 	sync_saved_progress.rpc_id(1, my_saved_money)
 	chat_history.append_text("[color=cyan]Вы вошли на сервер! Введите /help для списка команд.[/color]\n")
@@ -140,27 +153,62 @@ func _remove_player(id: int) -> void:
 	player_names.erase(id)
 	player_money.erase(id)
 	last_delivery_time.erase(id)
-
+# Клиент вызывает эту функцию локально, чтобы отправить своё имя серверу:
+# register_player_name.rpc_id(1, my_name)
 @rpc("any_peer", "call_local", "reliable")
 func register_player_name(rp_name: String) -> void:
-	var sender_id := _get_real_sender_id()
-	var clean_name := rp_name.strip_edges().substr(0, 24).replace("[", "")
-	if clean_name == "":
-		clean_name = "Игрок_" + str(sender_id)
-		
-	player_names[sender_id] = clean_name
-	_apply_name_to_node(sender_id, clean_name)
+	# Обрабатываем регистрацию ТОЛЬКО на сервере
+	if not multiplayer.is_server():
+		return
 
-@rpc("authority", "call_remote", "reliable")
+	var sender_id := multiplayer.get_remote_sender_id()
+	# Если функцию вызвал сам хост (call_local), remote_sender_id будет 0
+	if sender_id == 0:
+		sender_id = multiplayer.get_unique_id()
+
+	# Сначала чистим, потом обрезаем длину
+	var clean_name := rp_name.replace("[", "").replace("]", "").strip_edges().substr(0, 24)
+	if clean_name.is_empty():
+		clean_name = "Игрок_" + str(sender_id)
+
+	player_names[sender_id] = clean_name
+	
+	# Рассылаем актуальный список всем (включая самого сервера через call_local)
+	sync_all_names.rpc(player_names)
+
+
+@rpc("authority", "call_local", "reliable")
 func sync_all_names(all_names: Dictionary) -> void:
-	for id in all_names:
-		player_names[id] = all_names[id]
-		_apply_name_to_node(id, all_names[id])
+	player_names = all_names.duplicate()
+	for id: int in player_names:
+		_apply_name_to_node(id, player_names[id])
+
 
 func _apply_name_to_node(id: int, rp_name: String) -> void:
 	var player_node := get_node_or_null(str(id))
-	if player_node and player_node.has_node("NameLabel"):
-		player_node.get_node("NameLabel").text = rp_name
+	if not player_node:
+		return
+		
+	var name_label := player_node.get_node_or_null("NameLabel")
+	if name_label:
+		name_label.text = rp_name
+
+
+# Вспомогательная функция: вызывайте её в _ready() игрока или при спавне ноды,
+# чтобы подтянуть имя, если RPC пришёл раньше, чем заспавнился персонаж
+func apply_saved_name_for_player(id: int) -> void:
+	if player_names.has(id):
+		_apply_name_to_node(id, player_names[id])
+
+
+func _resolve_player_id(raw_id: int) -> int:
+	if player_names.has(raw_id):
+		return raw_id
+	var keys := player_names.keys()
+	keys.sort()
+	if raw_id >= 0 and raw_id < keys.size():
+		return keys[raw_id]
+	return raw_id
 
 @rpc("any_peer", "call_local", "reliable")
 func sync_saved_progress(saved_money: int) -> void:
@@ -219,7 +267,7 @@ func _on_send_button_pressed() -> void:
 	chat_input.clear()
 	chat_input.release_focus()
 	if text.begins_with("/"):
-		handle_chat_command(text)
+		$CommandManager.execute(text)
 	else:
 		receive_message.rpc(multiplayer.get_unique_id(), text)
 
@@ -244,9 +292,12 @@ func handle_chat_command(cmd_text: String) -> void:
 				chat_history.append_text("[color=gold]Админ: /ans [ID] [текст], /tp [ID], /gethere [ID], /givemoney [ID] [сумма], /kick [ID], /makehelper [ID][/color]\n")
 		"/id":
 			var list_text := "Онлайн: "
-			for id in player_names.keys():
-				list_text += "%s (ID: %d), " % [player_names[id], id]
-			chat_history.append_text("[color=cyan]" + list_text + "[/color]\n")
+			var keys := player_names.keys()
+			keys.sort()
+			for i in range(keys.size()):
+				var pid = keys[i]
+				list_text += "%s (ID: %d), " % [player_names[pid], i]
+			chat_history.append_text("[color=cyan]" + list_text.trim_suffix(", ") + "[/color]\n")
 		"/me":
 			if parts.size() >= 2:
 				receive_rp_action.rpc(my_id, "me", cmd_text.substr(4))
@@ -258,7 +309,7 @@ func handle_chat_command(cmd_text: String) -> void:
 				receive_rp_action.rpc(my_id, "try_ok" if randf() > 0.5 else "try_fail", cmd_text.substr(5))
 		"/pay":
 			if parts.size() >= 3 and parts.get(1).is_valid_int() and parts.get(2).is_valid_int():
-				request_pay_player.rpc_id(1, parts.get(1).to_int(), parts.get(2).to_int())
+				request_pay_player.rpc_id(1, (parts.get(1).to_int()), parts.get(2).to_int())
 		"/report":
 			if parts.size() >= 2:
 				send_report_to_server.rpc_id(1, cmd_text.substr(8))
@@ -266,22 +317,23 @@ func handle_chat_command(cmd_text: String) -> void:
 		"/ans":
 			if admin_ids.has(my_id) and parts.size() >= 3 and parts.get(1).is_valid_int():
 				var prefix_len := 5 + parts.get(1).length() + 1
-				send_admin_answer.rpc_id(1, parts.get(1).to_int(), cmd_text.substr(prefix_len))
+				send_admin_answer.rpc_id(1, (parts.get(1).to_int()), cmd_text.substr(prefix_len))
 		"/tp":
 			if admin_ids.has(my_id) and parts.size() >= 2 and parts.get(1).is_valid_int():
-				admin_teleport.rpc_id(1, my_id, parts.get(1).to_int(), false)
+				admin_teleport.rpc_id(1,(parts.get(1).to_int()), false)
+			
 		"/gethere":
 			if admin_ids.has(my_id) and parts.size() >= 2 and parts.get(1).is_valid_int():
-				admin_teleport.rpc_id(1, my_id, parts.get(1).to_int(), true)
+				admin_teleport.rpc_id(1, (parts.get(1).to_int()), true)
 		"/givemoney":
 			if admin_ids.has(my_id) and parts.size() >= 3 and parts.get(1).is_valid_int() and parts.get(2).is_valid_int():
-				admin_give_money.rpc_id(1, parts.get(1).to_int(), parts.get(2).to_int())
+				admin_give_money.rpc_id(1, (parts.get(1).to_int()), parts.get(2).to_int())
 		"/kick":
 			if admin_ids.has(my_id) and parts.size() >= 2 and parts.get(1).is_valid_int():
-				admin_kick_player.rpc_id(1, parts.get(1).to_int())
+				admin_kick_player.rpc_id(1, (parts.get(1).to_int()))
 		"/makehelper":
 			if my_id == 1 and parts.size() >= 2 and parts.get(1).is_valid_int():
-				admin_make_helper(parts.get(1).to_int())
+				admin_make_helper((parts.get(1).to_int()))
 		_:
 			chat_history.append_text("[color=red]Неизвестная команда. Введите /help[/color]\n")
 
@@ -361,6 +413,7 @@ func send_admin_answer(target_id: int, answer_text: String) -> void:
 	if not multiplayer.is_server():
 		return
 	var admin_id := _get_real_sender_id()
+	target_id = _resolve_player_id(target_id)
 	if not admin_ids.has(admin_id) or not player_names.has(target_id):
 		return
 		
@@ -378,24 +431,42 @@ func send_admin_answer(target_id: int, answer_text: String) -> void:
 func admin_teleport(target_id: int, pull_to_admin: bool) -> void:
 	if not multiplayer.is_server():
 		return
+
 	var admin_id := _get_real_sender_id()
+	target_id = _resolve_player_id(target_id)
 	if not admin_ids.has(admin_id):
 		return
 		
+	# Не даём телепортировать самого себя к себе же
+	if admin_id == target_id:
+		return
+
 	var admin_node := get_node_or_null(str(admin_id))
 	var target_node := get_node_or_null(str(target_id))
-	if admin_node and target_node:
-		if pull_to_admin:
-			sync_player_position.rpc(target_id, admin_node.global_position + Vector3(2, 0, 0))
-		else:
-			sync_player_position.rpc(admin_id, target_node.global_position + Vector3(2, 0, 0))
+	if not admin_node or not target_node:
+		return
+
+	# Смещение чуть вверх (0.5), чтобы игрок не застрял ногами в полу/склоне
+	var offset := Vector3(1.5, 0.5, 0)
+
+	if pull_to_admin:
+		var dest: Vector3 = admin_node.global_position + offset
+		# Рассылаем ВСЕМ (включая сервер через call_local), чтобы ни у кого не было рывков
+		sync_player_position.rpc(target_id, dest)
+	else:
+		var dest: Vector3 = target_node.global_position + offset
+		sync_player_position.rpc(admin_id, dest)
 
 
 @rpc("authority", "call_local", "reliable")
 func sync_player_position(player_id: int, new_pos: Vector3) -> void:
 	var p := get_node_or_null(str(player_id))
-	if p:
-		p.global_position = new_pos
+	if not p:
+		return
+
+	p.global_position = new_pos
+	if "velocity" in p:
+		p.velocity = Vector3.ZERO
 
 
 # 6. Выдача денег
@@ -404,6 +475,7 @@ func admin_give_money(target_id: int, amount: int) -> void:
 	if not multiplayer.is_server():
 		return
 	var sender_id := _get_real_sender_id()
+	target_id = _resolve_player_id(target_id)
 	if admin_ids.has(sender_id) and player_money.has(target_id) and amount != 0:
 		# max(0, ...) не даст балансу игрока уйти в минус, если админ введёт отрицательное число
 		player_money[target_id] = max(0, player_money[target_id] + amount)
@@ -413,11 +485,52 @@ func admin_give_money(target_id: int, amount: int) -> void:
 func admin_kick_player(target_id: int) -> void:
 	if not multiplayer.is_server():
 		return
-	var sender_id := multiplayer.get_remote_sender_id()
-	if sender_id == 0:
-		sender_id = 1
-	if admin_ids.has(sender_id) and target_id != 1 and multiplayer.get_peers().has(target_id):
+
+	var sender_id := _get_real_sender_id()
+	target_id = _resolve_player_id(target_id)
+	if not admin_ids.has(sender_id) or target_id == 1 or target_id == sender_id:
+		return
+	if not player_names.has(target_id):
+		return
+
+	var kicked_name: String = player_names[target_id]
+
+	# 1. Отправляем клиенту команду на выход
+	client_kicked.rpc_id(target_id)
+
+	# 2. Чистим данные на сервере и синхронизируем списки со всеми остальными
+	player_names.erase(target_id)
+	player_money.erase(target_id)
+	sync_all_names.rpc(player_names)
+
+	# 3. Удаляем персонажа (MultiplayerSpawner сам удалит его у всех клиентов)
+	var p_node := get_node_or_null(str(target_id))
+	if p_node:
+		p_node.queue_free()
+
+	# 4. Уведомляем админа (если админ — хост (id 1), сработает благодаря call_local у send_sys_msg)
+	send_sys_msg.rpc_id(sender_id, "[color=orange]Вы кикнули игрока " + kicked_name + "[/color]\n")
+
+	# 5. Даём пакету client_kicked 0.15 сек дойти и принудительно рвём связь со стороны сервера
+	await get_tree().create_timer(0.15).timeout
+	if multiplayer.has_multiplayer_peer() and multiplayer.get_peers().has(target_id):
 		multiplayer.disconnect_peer(target_id)
+
+
+@rpc("authority", "call_remote", "reliable")
+func client_kicked() -> void:
+	_reset_ui_on_disconnect("Вы были кикнуты администратором!")
+	tube_client.leave_session()
+
+
+func _reset_ui_on_disconnect(reason: String) -> void:
+	login_panel.visible = true
+	chat_input.visible = false
+	chat_history.visible = false
+	host_button.disabled = false
+	join_button.disabled = false
+	status_label.text = reason
+
 
 func admin_make_helper(target_id: int) -> void:
 	if player_names.has(target_id) and not admin_ids.has(target_id):
@@ -438,3 +551,24 @@ func _get_real_sender_id() -> int:
 		# Возвращает реальный уникальный ID текущего пира (для хоста это всегда 1)
 		return multiplayer.get_unique_id()
 	return id
+	
+func _on_tube_error(_code, message):
+	host_button.disabled = false
+	join_button.disabled = false
+	status_label.text = "Ошибка: " + str(message)
+@rpc("authority", "call_local", "reliable")
+func net_client_msg(bbcode: String) -> void:
+	chat_history.append_text(bbcode)
+
+@rpc("authority", "call_local", "reliable")
+func net_client_teleport(pid: int, new_pos: Vector3) -> void:
+	var p := get_node_or_null(str(pid))
+	if p:
+		p.global_position = new_pos
+		if "velocity" in p:
+			p.velocity = Vector3.ZERO
+
+@rpc("authority", "call_remote", "reliable")
+func net_client_kicked() -> void:
+	tube_client.leave_session()
+	_reset_ui_on_disconnect("Вы были кикнуты администратором!")

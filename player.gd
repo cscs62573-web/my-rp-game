@@ -16,10 +16,33 @@ var last_pos: Vector3 = Vector3.ZERO
 @onready var left_arm: Node3D = $Visuals/LeftArm
 @onready var right_arm: Node3D = $Visuals/RightArm
 var walk_time: float = 0.0
+func _enter_tree() -> void:
+	set_multiplayer_authority(name.to_int())
 
 func _ready() -> void:
 	# Упрощенная запись включения камеры для владельца
 	camera.current = is_multiplayer_authority()
+	_update_player_name()
+
+
+func _update_player_name() -> void:
+	var name_label := get_node_or_null("NameLabel")
+	if not name_label:
+		return
+
+	# Проверяем, что имя ноды — это действительно числовой ID
+	if not name.is_valid_int():
+		return
+	var pid := name.to_int()
+
+	# Ищем словарь имен у родителя (или через группу/автозагрузку, если структура поменяется)
+	var world_node := get_parent()
+	if world_node and "player_names" in world_node:
+		if world_node.player_names.has(pid):
+			name_label.text = world_node.player_names[pid]
+		else:
+			# Временная заглушка, пока не придет sync_all_names от сервера
+			name_label.text = "Игрок_" + str(pid)
 
 func _unhandled_input(event: InputEvent) -> void:
 	if not is_multiplayer_authority():
