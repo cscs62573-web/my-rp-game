@@ -10,7 +10,7 @@ config_version=5
 
 [application]
 
-config/name="MyRpGame"
+config/name="Sovereign Rp"
 run/main_scene="uid://crfot8fy5txmh"
 config/features=PackedStringArray("4.7", "Mobile")
 config/icon="res://icon.svg"
