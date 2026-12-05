@@ -1,0 +1,11 @@
+[gd_scene format=3 uid="uid://bh7an2t5qlk4a"]
+
+[ext_resource type="Script" uid="uid://i6w54qy8j2to" path="res://car.gd" id="1_xk0ac"]
+
+[node name="Car" type="CharacterBody3D" unique_id=627184836]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, -13997889, 0)
+velocity = Vector3(0, -22458.143, 0)
+floor_stop_on_slope = false
+floor_snap_length = 0.6
+script = ExtResource("1_xk0ac")
+use_custom_model = true

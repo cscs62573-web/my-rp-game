@@ -80,6 +80,7 @@ billboard = 1
 replication_config = SubResource("SceneReplicationConfig_sh265")
 
 [node name="Visuals" type="Node3D" parent="." unique_id=1975376378]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.04, 0)
 
 [node name="Head" type="MeshInstance3D" parent="Visuals" unique_id=2036138336]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1.56, 0)

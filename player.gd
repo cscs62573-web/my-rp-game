@@ -16,10 +16,13 @@ var last_pos: Vector3 = Vector3.ZERO
 @onready var left_arm: Node3D = $Visuals/LeftArm
 @onready var right_arm: Node3D = $Visuals/RightArm
 var walk_time: float = 0.0
+var nearby_car: Node3D = null
+var current_car: Node3D = null
 func _enter_tree() -> void:
 	set_multiplayer_authority(name.to_int())
 
 func _ready() -> void:
+	add_to_group("players")
 	# Упрощенная запись включения камеры для владельца
 	camera.current = is_multiplayer_authority()
 	_update_player_name()
@@ -47,6 +50,9 @@ func _update_player_name() -> void:
 func _unhandled_input(event: InputEvent) -> void:
 	if not is_multiplayer_authority():
 		return
+	if event is InputEventKey and event.pressed and not event.echo:
+		if event.keycode == KEY_E or event.keycode == KEY_E:
+			toggle_car_seat()
 		
 	if event is InputEventScreenTouch:
 		if event.pressed and event.position.x > get_viewport().get_visible_rect().size.x * 0.45:
@@ -61,14 +67,27 @@ func _unhandled_input(event: InputEvent) -> void:
 func _physics_process(delta: float) -> void:
 	if not is_multiplayer_authority():
 		return
+	if current_car != null and is_instance_valid(current_car):
+		global_position = current_car.global_position + Vector3(0, 0.1, 0)
+		velocity = Vector3.ZERO
+		return
 
 	# Гравитация
 	if not is_on_floor():
 		velocity.y -= gravity * delta
 
 	# Добавлен прыжок (убедитесь, что действие "jump" настроено в Input Map)
-	if Input.is_action_just_pressed("ui_accept") and is_on_floor():
-		velocity.y = JUMP_VELOCITY
+	var is_typing := get_viewport().gui_get_focus_owner() != null or DisplayServer.virtual_keyboard_get_height() > 0
+	if not is_typing and Input.is_action_just_pressed("ui_accept"):
+		var near_car := false
+		for c in get_tree().get_nodes_in_group("cars"):
+			if c is Node3D and c.driver_peer_id == 0 and global_position.distance_to(c.global_position) < 4.5:
+				near_car = true
+				break
+		if near_car:
+			toggle_car_seat()
+		elif is_on_floor():
+			velocity.y = JUMP_VELOCITY
 
 	# Движение
 	var input_dir := Input.get_vector("ui_left", "ui_right", "ui_up", "ui_down")
@@ -114,3 +133,26 @@ func _physics_process(delta: float) -> void:
 		right_leg.rotation.x = lerp(right_leg.rotation.x, 0.0, smooth)
 		left_arm.rotation.x = lerp(left_arm.rotation.x, 0.0, smooth)
 		right_arm.rotation.x = lerp(right_arm.rotation.x, 0.0, smooth)
+func toggle_car_seat() -> void:
+	if current_car != null and is_instance_valid(current_car):
+		current_car.rpc_toggle_seat.rpc(multiplayer.get_unique_id())
+		global_position = current_car.global_position - current_car.transform.basis.x * 2.2 + Vector3(0, 0.5, 0)
+		$Visuals.visible = true
+		$CollisionShape3D.disabled = false
+		$CameraPivot.position = Vector3(0, 1.6, 0)
+		current_car = null
+		return
+	var target_car: Node3D = nearby_car
+	if target_car == null or not is_instance_valid(target_car):
+		var best_dist := 8.0
+		for c in get_tree().get_nodes_in_group("cars"):
+			if c is Node3D:
+				var d := global_position.distance_to(c.global_position)
+				if d < best_dist:
+					best_dist = d
+					target_car = c
+	if target_car != null and is_instance_valid(target_car) and target_car.driver_peer_id == 0:
+		current_car = target_car
+		current_car.rpc_toggle_seat.rpc(multiplayer.get_unique_id())
+		$Visuals.visible = false
+		$CollisionShape3D.disabled = true

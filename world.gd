@@ -36,6 +36,36 @@ func _ready() -> void:
 	job_marker.monitoring = false
 	chat_input.visible = false
 	chat_history.visible = false
+	var empty_box := StyleBoxEmpty.new()
+	chat_history.add_theme_stylebox_override("normal", empty_box)
+	chat_history.add_theme_constant_override("outline_size", 3)
+	chat_history.add_theme_color_override("font_outline_color", Color(0, 0, 0, 0.95))
+	chat_history.mouse_filter = Control.MOUSE_FILTER_STOP
+	var vscroll := chat_history.get_v_scroll_bar()
+	if vscroll:
+		vscroll.visible = false
+
+	var send_btn := $CanvasLayer.get_node_or_null("SendButton")
+	var set_chat_open := func(opened: bool):
+		chat_input.visible = opened
+		if send_btn:
+			send_btn.visible = opened
+		if vscroll:
+			vscroll.visible = opened
+		if opened:
+			chat_input.grab_focus()
+
+	chat_history.visibility_changed.connect(func():
+		if chat_history.visible:
+			set_chat_open.call(false)
+	)
+	chat_history.gui_input.connect(func(ev: InputEvent):
+		if ev is InputEventMouseButton and ev.pressed:
+			set_chat_open.call(true)
+	)
+	chat_input.text_submitted.connect(func(_t: String): set_chat_open.call(false))
+	if send_btn:
+		send_btn.pressed.connect(func(): set_chat_open.call(false))
 	
 	# Подключаем сетевые события
 	multiplayer.peer_connected.connect(_add_player)
@@ -135,14 +165,23 @@ func _add_player(id: int) -> void:
 		
 	var player := player_scene.instantiate()
 	player.name = str(id)
+	var base_pos := Vector3(0.0, 1.2, 0.0)
 	var points := $SpawnPoints.get_children()
 	if points.size() > 0:
-		player.global_position = points.pick_random().global_position
+		base_pos = points[id % points.size()].global_position
+	var angle := float(id % 12) * (TAU / 12.0)
+	var spawn_pos := base_pos + Vector3(cos(angle) * 2.2, 0.3, sin(angle) * 2.2)
+	for child in get_children():
+		if child is CharacterBody3D and child != player and child.name != "Car" and child.name != "Car2":
+			if spawn_pos.distance_to(child.global_position) < 2.2:
+				spawn_pos += Vector3(2.5, 0.3, 2.5)
+	player.global_position = spawn_pos
 	add_child(player)
 	
 	# Отправляем новичку список всех текущих ников
 	if id != 1:
 		sync_all_names.rpc_id(id, player_names)
+		sync_player_position.rpc_id(id, id, spawn_pos)
 
 func _remove_player(id: int) -> void:
 	if not multiplayer.is_server():
@@ -275,7 +314,8 @@ func _on_send_button_pressed() -> void:
 func receive_message(sender_id: int, text: String) -> void:
 	var sender_name: String = player_names.get(sender_id, "Игрок_" + str(sender_id))
 	var safe_text := text.replace("[", "[lb]")
-	chat_history.append_text("[color=yellow]%s:[/color] %s\n" % [sender_name, safe_text])
+	var prefix := "[color=red][А][/color]" if admin_ids.has(sender_id) else ""
+	chat_history.append_text("%s[color=yellow]%s:[/color] %s\n" % [prefix, sender_name, safe_text])
 
 func handle_chat_command(cmd_text: String) -> void:
 	var my_id := multiplayer.get_unique_id()

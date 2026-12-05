@@ -1,0 +1,6 @@
+[gd_scene format=3 uid="uid://dth0mrs2dtlw5"]
+
+[ext_resource type="Script" uid="uid://i6w54qy8j2to" path="res://car.gd" id="1_7822p"]
+
+[node name="Car" type="CharacterBody3D" unique_id=627184836]
+script = ExtResource("1_7822p")
