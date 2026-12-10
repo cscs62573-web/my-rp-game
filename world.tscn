@@ -36,6 +36,10 @@ turn_servers = Array[Dictionary]([{
 "credential": "openrelayproject",
 "urls": "turn:openrelay.metered.ca:80",
 "username": "openrelayproject"
+}, {
+"credential": "openrelayproject",
+"urls": "turn:openrelay.metered.ca:443?transport=tcp",
+"username": "openrelayproject"
 }])
 metadata/_custom_type_script = "uid://t4pe7yqc3pnt"
 
@@ -4230,8 +4234,8 @@ script = ExtResource("2_036b0")
 [node name="TubeClient" type="Node" parent="." unique_id=1001766071 node_paths=PackedStringArray("multiplayer_root_node")]
 script = ExtResource("1_fj7yv")
 context = SubResource("Resource_xrivr")
-peer_signaling_timeout = 8.0
-peer_signaling_max_attempts = 6
+peer_signaling_timeout = 15.0
+peer_signaling_max_attempts = 15
 multiplayer_root_node = NodePath("..")
 metadata/_custom_type_script = "uid://cy006uvidc4y"
 
@@ -8348,12 +8352,12 @@ mesh = SubResource("BoxMesh_y0q2t")
 shape = SubResource("BoxShape3D_7xxj2")
 
 [node name="Car" parent="." unique_id=627184836 instance=ExtResource("8_gbfbk")]
-transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 1.7009999, 0.0010000144, -0.00068164465)
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 1.7009999, 0.00100002, -0.00068164465)
 floor_stop_on_slope = false
 floor_snap_length = 0.6
 
 [node name="Car2" parent="." unique_id=1931091131 instance=ExtResource("8_gbfbk")]
-transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -1.7010001, 0.0010000463, -0.0006818461)
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -1.7010001, 0.0009999834, -0.0006818461)
 floor_stop_on_slope = false
 floor_snap_length = 0.6
 use_custom_model = true
