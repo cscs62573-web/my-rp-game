@@ -84,6 +84,10 @@ func _ready() -> void:
 	chat_input.text_submitted.connect(func(_text): _on_send_button_pressed())
 	
 	_on_first_name_changed(first_name_input.text)
+	if not multiplayer.connected_to_server.is_connected(_on_mp_connected):
+		multiplayer.connected_to_server.connect(_on_mp_connected)
+	if not multiplayer.connection_failed.is_connected(_on_mp_failed):
+		multiplayer.connection_failed.connect(_on_mp_failed)
 
 # --- Сохранение и загрузка ---
 
@@ -133,8 +137,17 @@ func _on_join_button_pressed() -> void:
 		return
 	host_button.disabled = true
 	join_button.disabled = true
-	status_label.text = "Подключение к серверу..."
-	tube_client.join_session(code_input.text.strip_edges())
+	status_label.text = "1. Вход: [%s]" % code
+	tube_client.join_session(code)
+	status_label.text = "2. join_session вызван [%s]" % code
+
+func _on_mp_connected() -> void:
+	status_label.text = "4. connected_to_server"
+
+func _on_mp_failed() -> void:
+	status_label.text = "X. connection_failed"
+	host_button.disabled = false
+	join_button.disabled = false
 
 func _on_session_created() -> void:
 	login_panel.visible = false
@@ -148,6 +161,7 @@ func _on_session_created() -> void:
 	DisplayServer.clipboard_set(str(tube_client.session_id))
 
 func _on_session_joined() -> void:
+	status_label.text = "3. session_joined (peer=%d)" % multiplayer.get_unique_id()
 	login_panel.visible = false
 	chat_input.visible = true
 	chat_history.visible = true
