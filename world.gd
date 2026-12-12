@@ -84,10 +84,11 @@ func _ready() -> void:
 	chat_input.text_submitted.connect(func(_text): _on_send_button_pressed())
 	
 	_on_first_name_changed(first_name_input.text)
-	if not multiplayer.connected_to_server.is_connected(_on_mp_connected):
-		multiplayer.connected_to_server.connect(_on_mp_connected)
-	if not multiplayer.connection_failed.is_connected(_on_mp_failed):
-		multiplayer.connection_failed.connect(_on_mp_failed)
+	NetManager.host_started.connect(_on_net_host_started)
+	NetManager.connected_ok.connect(_on_net_connected_ok)
+	NetManager.failed.connect(_on_net_failed)
+	NetManager.peer_joined.connect(_add_player)
+	NetManager.peer_left.connect(_remove_player)
 
 # --- Сохранение и загрузка ---
 
@@ -128,26 +129,46 @@ func _on_host_button_pressed() -> void:
 	host_button.disabled = true
 	join_button.disabled = true
 	status_label.text = "Запуск сервера..."
-	tube_client.create_session()
+	NetManager.start_host()
 
 func _on_join_button_pressed() -> void:
-	var code := code_input.text.strip_edges()
-	if code.is_empty():
-		status_label.text = "Введите код комнаты!"
+	var ip := code_input.text.strip_edges()
+	if ip.is_empty():
+		status_label.text = "Введите IP сервера!"
 		return
 	host_button.disabled = true
 	join_button.disabled = true
-	status_label.text = "1. Вход: [%s]" % code
-	tube_client.join_session(code)
-	status_label.text = "2. join_session вызван [%s]" % code
+	status_label.text = "Подключение к %s..." % ip
+	NetManager.join_server(ip)
 
-func _on_mp_connected() -> void:
-	status_label.text = "4. connected_to_server"
+func _on_net_host_started(address_text: String) -> void:
+	login_panel.visible = false
+	chat_input.visible = true
+	chat_history.visible = true
 
-func _on_mp_failed() -> void:
-	status_label.text = "X. connection_failed"
+	var host_name := get_my_rp_name()
+	player_names[1] = host_name
+	player_money[1] = my_saved_money
+
+	_add_player(1)
+	chat_history.append_text("[color=yellow]Сервер запущен: %s[/color]\n" % address_text)
+
+func _on_net_connected_ok() -> void:
+	_on_session_joined()
+
+func _on_net_failed(reason: String) -> void:
+	status_label.text = reason
 	host_button.disabled = false
 	join_button.disabled = false
+	
+	# Если разрыв произошел уже во время игры — возвращаем экран входа
+	if not login_panel.visible:
+		login_panel.visible = true
+		chat_input.visible = false
+		chat_history.visible = false
+		# _clear_all_players() # Функция удаления нод игроков и очистки словарей
+
+
 
 func _on_session_created() -> void:
 	login_panel.visible = false
